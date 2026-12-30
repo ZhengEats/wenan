@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
-<meta name="build" content="v20261230-3">
+<meta name="build" content="v20261230-4">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -212,8 +212,9 @@
   .bubble p{margin:0 0 10px}
   .bubble p:last-child{margin-bottom:0}
   .bubble .sp{height:9px}
-  .bubble b{color:var(--primary-dark)}
-  .bubble h4{font-size:.92em;font-weight:700;color:var(--primary-dark);margin:20px 0 10px;
+  /* 加粗不加色：与正文同色，仅字重区分，避免满屏深绿 */
+  .bubble b,.bubble strong{color:inherit;font-weight:600}
+  .bubble h4{font-size:.92em;font-weight:600;color:inherit;margin:20px 0 10px;
              padding-left:10px;border-left:3px solid var(--primary);line-height:1.5}
   .bubble h4:first-child{margin-top:2px}
   .bubble ul,.bubble ol{margin:2px 0 12px;padding-left:1.3em}
