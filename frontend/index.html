@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
-<meta name="build" content="v20261230-8">
+<meta name="build" content="v20261230-9">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -1529,16 +1529,13 @@ async function send(){
    程序滚动免疫不靠时间窗（安卓 scroll 事件迟到，50ms 窗会把自己误判成用户）：
    滚之前记下预期 scrollTop（expST），事件到达时落在预期 ±2px 内一律视为程序自己的滚动；
    只有偏离预期（用户拖动）才算意图；用户真触摸屏幕立即作废预期。 */
-let stickEl=null,stickLock=false,progScroll=false,expST=null,lastFollowT=0;
+let stickEl=null,stickLock=false,progScroll=false,expST=null;
 function stickScroll(){
   if(stickLock||!stickEl||!document.contains(stickEl))return;
   const shift=stickEl.getBoundingClientRect().top-chatBox.getBoundingClientRect().top;   /* 提问行距容器顶的距离 */
   if(shift>4){
     const bottom=chatBox.scrollHeight-chatBox.clientHeight;
     if(Math.abs(chatBox.scrollTop-bottom)<2)return;   /* 已在底，无需滚（省掉无谓的 scroll 事件） */
-    const now=performance.now();
-    if(now-lastFollowT<100)return;   /* 跟随节流：安卓 WebView 上 20ms 一步的小幅滚动会渲染成抖动 */
-    lastFollowT=now;
     progScroll=true;expST=bottom;
     chatBox.scrollTop=bottom;   /* 跟随到底 */
     setTimeout(()=>{progScroll=false},150);
@@ -1550,6 +1547,17 @@ function stickScroll(){
     setTimeout(()=>{progScroll=false;expST=null},150);
   }
 }
+/* 流式期间 rAF 逐帧跟随：每帧贴底/贴顶，与屏幕刷新同频——比定时器离散跳步平滑，
+   锁定或本轮结束自动停 */
+let followRAF=null;
+function followLoop(){
+  followRAF=null;
+  if(stickLock||!stickEl||!document.contains(stickEl))return;
+  stickScroll();
+  if(!stickLock)followRAF=requestAnimationFrame(followLoop);
+}
+function startFollow(){if(!followRAF)followRAF=requestAnimationFrame(followLoop)}
+function stopFollow(){if(followRAF){cancelAnimationFrame(followRAF);followRAF=null}}
 chatBox.addEventListener('touchstart',()=>{expST=null},{passive:true});   /* 用户真触摸：预期作废，滚动算意图 */
 chatBox.addEventListener('scroll',()=>{
   if(progScroll)return;   /* 程序自身滚动，不算用户意图 */
@@ -1587,14 +1595,20 @@ async function streamReply(bub,msg,ubub){
   let out='',shown=0,fin=false,started=false;
   bub.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
   const tstat=document.createElement('div');tstat.className='toolstat';   /* 工具状态行，流结束移除 */
+  let lastRender=0,lastRendered='';
   const timer=setInterval(()=>{
     if(shown<out.length){
       const step=out.length>260?2:1;   /* 长回答稍提速，避免等太久 */
       shown=Math.min(out.length,shown+step);
-      bub.innerHTML=fmt(out.slice(0,shown));   /* 边打字边渲染 Markdown，格式从第一眼就是好的 */
-      stickScroll();   /* 内容长高了：跟到底，或提问行到顶后锁定 */
+      const now=performance.now();
+      if(now-lastRender>=50||shown>=out.length&&fin){   /* 渲染限频 50ms：同样的字速，安卓上少一半整泡重排，掉帧抖动消失 */
+        lastRender=now;
+        const html=fmt(out.slice(0,shown));
+        if(html!==lastRendered){bub.innerHTML=html;lastRendered=html}   /* 内容没变不重排 */
+      }
     }else if(fin){clearInterval(timer)}
   },20);
+  startFollow();   /* rAF 逐帧跟随（与屏幕刷新同频，替代离散跳步） */
   try{
     const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({member_id:cur.id,message:msg})});
@@ -1631,6 +1645,7 @@ async function streamReply(bub,msg,ubub){
     }
   }catch(e){out+='⚠ 连接失败：'+e.message}
   fin=true;
+  stopFollow();     /* rAF 跟随循环收尾 */
   stickLock=true;   /* 本轮结束，不再跟随 */
   tstat.remove();   /* 工具状态行收尾时移除 */
   /* 等打字机吐完再收尾（最多再等 30s，防极长回答卡住） */
