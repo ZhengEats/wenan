@@ -11,6 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
+<meta name="build" content="v20261230-2">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -807,6 +808,18 @@
 <input type="file" id="fileAny" hidden>
 
 <script>
+/* 版本自检：PWA 常驻内存时可能一直跑旧页面。对比本页 build 与线上 build，不一致就自动刷新一次。 */
+(async()=>{
+  try{
+    const mine=document.querySelector('meta[name=build]').content;
+    const r=await fetch('/?build='+Date.now(),{cache:'no-store'});
+    const m=(await r.text()).match(/<meta name="build" content="([^"]+)"/);
+    if(m&&m[1]!==mine&&!sessionStorage.getItem('build-reloaded')){
+      sessionStorage.setItem('build-reloaded','1');
+      location.reload();
+    }
+  }catch(e){}
+})();
 const $=id=>document.getElementById(id);
 let members=[], cur=null, sending=false, me=null;
 
