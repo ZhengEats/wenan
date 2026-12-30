@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
-<meta name="build" content="v20261230-7">
+<meta name="build" content="v20261230-8">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -1525,23 +1525,35 @@ async function send(){
 /* 流式跟随滚动（照搬 classroom.html 的 stickScroll）：
    stickEl=本轮提问行。内容追加后调用——提问行还在容器顶下方（内容短）→ 跟到底看新内容冒出；
    提问行被顶到容器顶 → 贴顶锁定，之后新内容在下方继续长、视口不再动。
-   「用户想自己看」靠容器 scroll 事件判定（滚离底部 4px 以上），
-   程序自己改 scrollTop 前置 progScroll 标志，避免误判为用户滚动。新一轮发送才重置。 */
-let stickEl=null,stickLock=false,progScroll=false;
+   「用户想自己看」靠容器 scroll 事件判定（滚离底部 4px 以上）。
+   程序滚动免疫不靠时间窗（安卓 scroll 事件迟到，50ms 窗会把自己误判成用户）：
+   滚之前记下预期 scrollTop（expST），事件到达时落在预期 ±2px 内一律视为程序自己的滚动；
+   只有偏离预期（用户拖动）才算意图；用户真触摸屏幕立即作废预期。 */
+let stickEl=null,stickLock=false,progScroll=false,expST=null,lastFollowT=0;
 function stickScroll(){
   if(stickLock||!stickEl||!document.contains(stickEl))return;
   const shift=stickEl.getBoundingClientRect().top-chatBox.getBoundingClientRect().top;   /* 提问行距容器顶的距离 */
-  progScroll=true;   /* 程序滚动：scroll 事件监听里跳过用户意图判定 */
   if(shift>4){
-    chatBox.scrollTop=chatBox.scrollHeight;   /* 跟随到底 */
+    const bottom=chatBox.scrollHeight-chatBox.clientHeight;
+    if(Math.abs(chatBox.scrollTop-bottom)<2)return;   /* 已在底，无需滚（省掉无谓的 scroll 事件） */
+    const now=performance.now();
+    if(now-lastFollowT<100)return;   /* 跟随节流：安卓 WebView 上 20ms 一步的小幅滚动会渲染成抖动 */
+    lastFollowT=now;
+    progScroll=true;expST=bottom;
+    chatBox.scrollTop=bottom;   /* 跟随到底 */
+    setTimeout(()=>{progScroll=false},150);
   }else{
+    expST=stickEl.getBoundingClientRect().top-chatBox.getBoundingClientRect().top+chatBox.scrollTop-14;
+    progScroll=true;
     pinToTop(stickEl);   /* 贴顶并锁定 */
     stickLock=true;
+    setTimeout(()=>{progScroll=false;expST=null},150);
   }
-  setTimeout(()=>{progScroll=false},50);   /* iOS 容器 scroll 事件异步触发，稍晚复位防误判 */
 }
+chatBox.addEventListener('touchstart',()=>{expST=null},{passive:true});   /* 用户真触摸：预期作废，滚动算意图 */
 chatBox.addEventListener('scroll',()=>{
   if(progScroll)return;   /* 程序自身滚动，不算用户意图 */
+  if(expST!==null&&Math.abs(chatBox.scrollTop-expST)<2)return;   /* 迟到的程序滚动事件（安卓常见），不算意图 */
   if(!stickLock&&stickEl&&chatBox.scrollTop<chatBox.scrollHeight-chatBox.clientHeight-4){
     stickLock=true;   /* 用户滚离底部：尊重，本轮不再跟随 */
   }
