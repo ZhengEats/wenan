@@ -136,10 +136,11 @@
   /* 对话页底部由占位 div 控制（其余页保留 120px 防固定输入框遮挡） */
   /* 对话页 = 内部滚动容器（参考 classroom.html）：iOS 上流式输出期间反复 window.scrollTo 不可靠，
      容器 scrollTop 稳定得多。fixed 定位夹在 header(64px) 与 composer(底部) 之间。
-     不用 transform 居中、不加 -webkit-overflow-scrolling —— 两者都会让 iOS 忽略程序化 scrollTop。 */
+     不用 transform 居中、不加 -webkit-overflow-scrolling —— 两者都会让 iOS 忽略程序化 scrollTop。
+     底部 padding 由 JS 按输入框实际高度设置（#p-chat-pad，见 liftForKB），不再写死。 */
   #p-chat{position:fixed;top:64px;bottom:0;left:0;right:0;margin:0 auto;max-width:420px;
           overflow-y:auto;overflow-anchor:none;z-index:1;
-          padding:4px 18px calc(140px + env(safe-area-inset-bottom))}
+          padding:4px 18px var(--pad-b,120px)}
   #p-chat.chatfs{font-size:var(--chat-fs,19px)}
   .page.active{display:block}
   @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
@@ -1492,6 +1493,28 @@ chatBox.addEventListener('scroll',()=>{
     stickLock=true;   /* 用户滚离底部：尊重，本轮不再跟随 */
   }
 },{passive:true});
+/* ── 底部留足 + iOS 键盘顶起 ──
+   ① 容器底部 padding 按输入框实际高度动态算（CSS 变量 --pad-b），不写死，消除按钮与输入框间的空白；
+   ② iOS 键盘不改变布局视口：用 visualViewport 算键盘遮挡高度，把对话容器和输入框一起抬到键盘上方，
+      模型输出内容随之上移，不被键盘盖住。 */
+function syncChatPad(){
+  document.documentElement.style.setProperty('--pad-b',(composer.offsetHeight+14)+'px');
+}
+const vv=window.visualViewport;
+function liftForKB(){
+  syncChatPad();
+  const overlap=vv?Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop)):0;
+  const lifted=overlap>0?overlap+'px':'';
+  chatBox.style.bottom=lifted;
+  composer.style.bottom=lifted;
+  if(overlap>0&&!stickLock)chatBox.scrollTop=chatBox.scrollHeight;   /* 顶起时仍在跟随则跳到最新内容 */
+}
+if(vv){
+  vv.addEventListener('resize',liftForKB);
+  vv.addEventListener('scroll',liftForKB);
+}
+window.addEventListener('resize',syncChatPad);
+liftForKB();
 async function streamReply(bub,msg,ubub){
   let out='',shown=0,fin=false,started=false;
   bub.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
