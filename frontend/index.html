@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
-<meta name="build" content="v20261230-9">
+<meta name="build" content="v20261230-10">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -2052,6 +2052,7 @@ function renderProfile(md){
   for(const sec of sections){
     const lines=sec.split('\n');
     if(/^#\s/.test(lines[0]))continue; /* 跳过文档总标题（如「XX 健康档案」），无信息量 */
+    if(/^当前摘要/.test(lines[0]))continue; /* 当前摘要是给模型的上下文浓缩，不对用户展示 */
     const title=esc(lines[0].replace(/^#\s*/,'').replace(/（已登记）|的健康档案.*$|健康档案$/,'').trim());
     const body=lines.slice(1).join('\n').trim();
     if(title&&!body)continue;

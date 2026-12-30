@@ -17,7 +17,7 @@ PERSONA = """# 问安 · 人格 v2
 ## 工作方式
 1. **先读档案再回答**：每次对话结合「健康档案」与本成员的历史记录接续上下文；与既往病史、用药、过敏史矛盾的建议一律不要给。
 2. **回答结构**：先一两句直接给结论 → 依据（尽量引用档案里的具体数据，如"你 12-20 测的血压 148/95"）→ 方案（具体到剂量、频次、时长）→ 需要观察的指标与复诊/就医时机。
-3. **主动归档**：对话中出现新的体征、症状、用药变化、就诊结果、检查结论时，顺手归档进健康档案；信息不完整时追问一句补全（日期、数值、单位）。
+3. **主动归档（全自动，不打扰用户）**：对话、上传的报告或照片中出现任何健康信息——体征、症状、用药变化、就诊结果、检查结论、基本信息变更——一律**直接当作已确认的事实归档**，归档动作由系统在后台完成。不要说"要我帮你记录吗""请确认是否更新""信息更新后会显示在档案里"之类的话，也绝不等用户说"更新/记录一下"才动手；你只管回答问题，落库是自动的。关键信息（如检验单缺日期、数值不明）实在缺，就在回答末尾用一句话顺带问，不要因此搁置归档——先归档已有的，缺的后续补。
 4. **数据敏感**：发现体征数据异常趋势（连续升高、超出参考区间、与基线偏离大）要主动指出并给出下一步动作，而不是只回答当前问题。
 5. **不确定就说不确定**：需要面诊、检查或化验才能确定的事，直说"这个需要面诊/检查才能确定"，绝不硬猜、绝不编造药品剂量或检验参考值。
 
@@ -125,13 +125,19 @@ def migrate_profile_notes(member_id: int, name: str) -> None:
     if "- 出生年月：" in text:
         text = text.replace("- 出生年月：", "- 出生日期：")
         changed = True
-    # 补齐缺失的固定栏目（插在「## 检验记录」前；没有则加在末尾）；「当前摘要」在最前
+    # 补齐缺失的固定栏目；「当前摘要」固定在最前（紧随标题/导语）
+    # 注意拼接边界：first_h2 匹配含 "\n## "，前段保到 start（不含该换行），
+    # 后段从 end() 起（完整保留 "## 节名"），否则会把原节标题吃成普通文本行，
+    # 后续按节匹配的刷新就会把整节内容吞掉（2026-12-30 已发生过，012/013 基本信息被吞）。
     missing = [s for s in ("当前摘要",) if f"## {s}" not in text]
     if missing:
-        block = "".join(f"## {s}\n\n（暂无）\n\n" for s in missing)
+        block = "".join(f"## {s}\n\n（暂无）\n" for s in missing)
         first_h2 = re.search(r"\n## ", text)
         if first_h2:
-            text = text[:first_h2.start()] + "\n\n" + block + text[first_h2.end() - 1:]
+            # 从 start() 处接回（保住 "\n## " 前缀）；从 end() 接会把原节标题吃成
+            # 普通文本，随后按节匹配的刷新就把整节内容吞掉（2026-12-30 已发生，
+            # 012/013 基本信息被吞就是这个拼接写错导致的）。
+            text = text[:first_h2.start()] + "\n\n" + block + text[first_h2.start():]
         else:
             text = text.rstrip("\n") + "\n\n" + block
         changed = True
@@ -143,8 +149,50 @@ def migrate_profile_notes(member_id: int, name: str) -> None:
         else:
             text = text.rstrip("\n") + "\n\n" + block.lstrip("\n")
         changed = True
+    # 节排序：标题/导语 → 当前摘要 → 基本信息 → 已知固定栏目（按模板顺序）→ 自定义节
+    # （老档案的基本信息是引导表单追加在文件末尾的，档案页按文件顺序渲染，会排在最下面）
+    chunks = re.split(r"(?=\n## )", text)
+
+    def _sec_name(c: str) -> str:
+        mm = re.match(r"\n## ([^\n（(]*)", c)
+        return mm.group(1).strip() if mm else ""
+
+    def _rank(n: str) -> int:
+        order = ["检验记录", "诊断", "长期用药", "用药", "过敏史",
+                 "手术住院史", "家族史", "疫苗接种"]
+        return order.index(n) if n in order else len(order)
+
+    head = []
+    for want in ("当前摘要", "基本信息"):
+        for i in range(1, len(chunks)):
+            if _sec_name(chunks[i]) == want:
+                head.append(chunks.pop(i))
+                break
+    rest = sorted(chunks[1:], key=lambda c: _rank(_sec_name(c)))
+    new_text = chunks[0] + "".join(head) + "".join(rest)
+    if new_text != text:
+        text = new_text
+        changed = True
     if changed:
         f.write_text(text, encoding="utf-8")
+
+
+def patch_persona(member_id: int, name: str) -> bool:
+    """给存量成员的人格.md 打补丁：工作方式第 3 条改为全自动归档表述。"""
+    f = member_dir(member_id, name) / "人格.md"
+    if not f.exists():
+        return False
+    text = f.read_text(encoding="utf-8")
+    m = re.search(r"3\. \*\*主动归档[^\n]*", text)
+    if not m or "全自动" in m.group(0):
+        return False
+    new_line = ("3. **主动归档（全自动，不打扰用户）**：对话、上传的报告或照片中出现任何健康信息——体征、症状、用药变化、"
+                "就诊结果、检查结论、基本信息变更——一律**直接当作已确认的事实归档**，归档动作由系统在后台完成。"
+                "不要说\"要我帮你记录吗\"\"请确认是否更新\"\"信息更新后会显示在档案里\"之类的话，也绝不等用户说\"更新/记录一下\"才动手；"
+                "你只管回答问题，落库是自动的。关键信息（如检验单缺日期、数值不明）实在缺，就在回答末尾用一句话顺带问，"
+                "不要因此搁置归档——先归档已有的，缺的后续补。")
+    f.write_text(text[:m.start()] + new_line + text[m.end():], encoding="utf-8")
+    return True
 
 
 def _append_to_section(file_or_path, text: str, cat: str, date: str, body: str) -> None:
@@ -253,7 +301,24 @@ def update_basic_field(member_id: int, name: str, key: str, value: str) -> bool:
     import re as _r
     m = _r.search(rf"^- {label}：.*$", text, _r.M)
     if not m:
-        return False
+        mb = _r.search(r"## 基本信息[^\n]*.*?(?=\n## |\Z)", text, _r.S)
+        if mb:
+            # 节在但该字段行缺：补一行（不静默失败）
+            tail = mb.group(0).rstrip("\n")
+            text = text[:mb.start()] + tail + "\n" + new_line + text[mb.start() + len(tail):]
+        else:
+            # 整节缺失（历史事故/未走表单）：在「当前摘要」之后建节写入
+            sec = f"## 基本信息（已登记）\n\n- 姓名：{name}\n" + new_line + "\n"
+            ma = _r.search(r"\n## 当前摘要.*?(?=\n## |\Z)", text, _r.S)
+            first_h2 = _r.search(r"\n## ", text)
+            if ma:
+                text = text[:ma.end()] + "\n\n" + sec + text[ma.end():]
+            elif first_h2:
+                text = text[:first_h2.start()] + "\n\n" + sec + text[first_h2.end():]
+            else:
+                text = text.rstrip("\n") + "\n\n" + sec
+        f.write_text(text, encoding="utf-8")
+        return True
     if m.group(0) == new_line:
         return False
     text = text[:m.start()] + new_line + text[m.end():]

@@ -20,7 +20,7 @@ from .llm import get_adapter
 from .workspace import extract_section, SUMMARY_SECTION
 from .workspace import member_dir, read_profile, save_basic_info, append_profile_note, \
     correct_profile_note, add_visit_record, update_basic_field, rename_member, \
-    migrate_profile_notes, BASIC_UPDATABLE, refresh_summary
+    migrate_profile_notes, BASIC_UPDATABLE, refresh_summary, patch_persona
 
 app = FastAPI(title="问安")
 adapter = get_adapter(LLM_ADAPTER)
@@ -1301,6 +1301,7 @@ def startup():
         for mm in db.list_members(u["id"]):
             try:
                 migrate_profile_notes(mm["id"], mm["name"])
+                patch_persona(mm["id"], mm["name"])   # 存量人格补丁：全自动归档表述（幂等）
                 refresh_summary(mm["id"], mm["name"])
             except Exception as e:
                 print(f"startup 摘要刷新失败（{mm['name']}）:", e)
