@@ -12,7 +12,7 @@ from . import db
 from .workspace import (member_dir, refresh_summary,
                         append_profile_note, correct_profile_note,
                         add_visit_record, update_basic_field,
-                        save_lab_results, rename_member,
+                        save_lab_results, rename_member, update_name_line,
                         BASIC_UPDATABLE, CAT_SECTIONS)
 
 # ---------- 子智能体：条目化抽取（数据类型内容不固定，由 AI 自行判断） ----------
@@ -41,8 +41,8 @@ ARCHIVE_SYS = """你是健康数据条目化抽取器（子智能体）。输入
 - labs 只抽检验数值类指标（有数值+单位+参考区间的），结论性文字不抽；没有检验指标就空。
 - profile_notes 的 cat 只能取：诊断 / 过敏 / 用药 / 手术住院 / 家族史 / 疫苗。
 - 与旧信息矛盾（剂量调整、诊断修正）放 corrections，不重复进 profile_notes；同一事实不重复记。
-- 体重：斤换算 kg；数值必须是数字。基本信息更新只放明确说过的字段。
-- 用户口述"儿子叫郑明远"这类姓名信息 → basic_updates:{"name":"郑明远"}。
+- 体重：斤换算 kg；数值必须是数字。基本信息更新只放明确说过的字段；报告/单据抬头写明的姓名、性别、出生日期也算明确信息。
+- 用户口述"儿子叫郑明远"这类姓名信息，或报告抬头有姓名 → basic_updates:{"name":"郑明远"}。
 今天是 {{TODAY}}（星期 {{WEEKDAY}}）。data_date 尽量精确到日。"""
 
 
@@ -158,13 +158,21 @@ def commit_batch(member_id: int, member_name: str, rec: dict,
         new_name = (ups.get("name") or "").strip()
         if new_name:
             m = db.get_member(member_id, user_id) if user_id else db.get_member(member_id)
-            if m and m["name"] == m["relation"] and m["relation"] != "本人":
+            # 占位名（「我」或与关系同名）→ 连成员名一起改；否则只更新档案姓名行
+            if m and (m["name"] == "我" or m["name"] == m["relation"]):
                 try:
                     if rename_member(member_id, m["name"], new_name):
                         db.update_member_name(member_id, new_name)
+                        member_name = new_name
                         applied.append(f"成员更名为「{new_name}」")
                 except Exception as e:
                     print("成员更名失败:", e)
+            try:
+                if update_name_line(member_id, member_name, new_name):
+                    items.append({"type": "basic", "field": "name"})
+                    applied.append(f"基本信息：姓名={new_name}")
+            except Exception as e:
+                print("姓名行更新失败:", e)
         for k, v in ups.items():
             if k == "name":
                 continue

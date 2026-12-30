@@ -183,15 +183,24 @@ def patch_persona(member_id: int, name: str) -> bool:
     if not f.exists():
         return False
     text = f.read_text(encoding="utf-8")
-    m = re.search(r"3\. \*\*主动归档[^\n]*", text)
-    if not m or "全自动" in m.group(0):
+    if "全自动" in text:
         return False
-    new_line = ("3. **主动归档（全自动，不打扰用户）**：对话、上传的报告或照片中出现任何健康信息——体征、症状、用药变化、"
-                "就诊结果、检查结论、基本信息变更——一律**直接当作已确认的事实归档**，归档动作由系统在后台完成。"
-                "不要说\"要我帮你记录吗\"\"请确认是否更新\"\"信息更新后会显示在档案里\"之类的话，也绝不等用户说\"更新/记录一下\"才动手；"
-                "你只管回答问题，落库是自动的。关键信息（如检验单缺日期、数值不明）实在缺，就在回答末尾用一句话顺带问，"
-                "不要因此搁置归档——先归档已有的，缺的后续补。")
-    f.write_text(text[:m.start()] + new_line + text[m.end():], encoding="utf-8")
+    auto_line = ("**主动归档（全自动，不打扰用户）**：对话、上传的报告或照片中出现任何健康信息——体征、症状、用药变化、"
+                 "就诊结果、检查结论、基本信息变更——一律**直接当作已确认的事实归档**，归档动作由系统在后台完成。"
+                 "不要说\"要我帮你记录吗\"\"请确认是否更新\"\"说更新我就补进去\"之类的话，也绝不等用户说\"更新/记录一下\"才动手；"
+                 "你只管回答问题，落库是自动的。关键信息（如检验单缺日期、数值不明）实在缺，就在回答末尾用一句话顺带问，"
+                 "不要因此搁置归档——先归档已有的，缺的后续补。")
+    m = re.search(r"3\. \*\*主动归档[^\n]*", text)          # v2 模板：整条替换
+    m1 = re.search(r"- 每次对话先读[^\n]*归档[^\n]*", text)  # v1 模板：整行替换
+    if m:
+        f.write_text(text[:m.start()] + "3. " + auto_line + text[m.end():], encoding="utf-8")
+        return True
+    if m1:
+        f.write_text(text[:m1.start()] + "- " + auto_line + text[m1.end():], encoding="utf-8")
+        return True
+    # 更老/自定义人格：追加独立的归档规则节
+    f.write_text(text.rstrip("\n") + "\n\n## 归档规则（全自动）\n\n- " + auto_line + "\n",
+                 encoding="utf-8")
     return True
 
 
@@ -293,6 +302,8 @@ BASIC_UPDATABLE = {"birth": "出生日期", "sex": "性别", "height": "身高",
 def update_basic_field(member_id: int, name: str, key: str, value: str) -> bool:
     """对话确认的基本信息变更：整行替换基本信息节中的对应行。"""
     label = BASIC_UPDATABLE.get(key)
+    if key == "__name__":          # 姓名行：不经 BASIC_UPDATABLE（改名走 rename_member）
+        label = "姓名"
     if not label or not value or not value.strip():
         return False
     f = member_dir(member_id, name) / "健康档案.md"
@@ -312,9 +323,11 @@ def update_basic_field(member_id: int, name: str, key: str, value: str) -> bool:
             ma = _r.search(r"\n## 当前摘要.*?(?=\n## |\Z)", text, _r.S)
             first_h2 = _r.search(r"\n## ", text)
             if ma:
+                # ma 在 lookahead 前结束，ma.end() 处正是 "\n## 下一节"，直接接回不丢标题
                 text = text[:ma.end()] + "\n\n" + sec + text[ma.end():]
             elif first_h2:
-                text = text[:first_h2.start()] + "\n\n" + sec + text[first_h2.end():]
+                # 必须从 start() 接回保住 "\n## " 前缀（从 end() 接会把原节标题降级成普通文本）
+                text = text[:first_h2.start()] + "\n\n" + sec.rstrip("\n") + "\n" + text[first_h2.start():]
             else:
                 text = text.rstrip("\n") + "\n\n" + sec
         f.write_text(text, encoding="utf-8")
@@ -324,6 +337,11 @@ def update_basic_field(member_id: int, name: str, key: str, value: str) -> bool:
     text = text[:m.start()] + new_line + text[m.end():]
     f.write_text(text, encoding="utf-8")
     return True
+
+
+def update_name_line(member_id: int, name: str, new_name: str) -> bool:
+    """更新基本信息节的「姓名」行（节缺失时先建节，行为与 update_basic_field 一致）。"""
+    return update_basic_field(member_id, name, "__name__", new_name)
 
 
 def rename_member(member_id: int, old_name: str, new_name: str) -> bool:
