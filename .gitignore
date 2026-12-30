@@ -1,0 +1,22 @@
+backend/.env
+backend/.venv/
+backend/data/
+workspace/members/*/
+__pycache__/
+*.pyc
+docs/prototype/*.png
+
+# family health data — never publish
+workspace/
+backend/workspace/
+
+# secrets & signing keys
+apk/
+*.keystore
+
+# local artifacts & junk
+.playwright-mcp/
+tool-results/
+nul
+*.png
+docs/prototype/
