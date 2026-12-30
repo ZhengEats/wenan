@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
-<meta name="build" content="v20261230-5">
+<meta name="build" content="v20261230-6">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -1071,8 +1071,18 @@ chatBox.addEventListener('scroll',()=>{
   toEnd.classList.toggle('show',away&&page==='chat');
 },{passive:true});
 toEnd.onclick=()=>chatBox.scrollTo({top:chatBox.scrollHeight,behavior:'smooth'});
-$('chatInput').addEventListener('focus',()=>{$('composer').classList.add('typing');closeAttach()});
-$('chatInput').addEventListener('blur',()=>$('composer').classList.remove('typing'));
+let kbOpen=false;
+$('chatInput').addEventListener('focus',()=>{
+  $('composer').classList.add('typing');closeAttach();
+  kbOpen=true;
+  /* 键盘弹出：布局视口收缩后最新内容可能被压到可视区外，主动滚到底，让最后回复停在键盘上方 */
+  setTimeout(()=>{if(kbOpen)chatBox.scrollTop=chatBox.scrollHeight;},350);
+});
+$('chatInput').addEventListener('blur',()=>{
+  $('composer').classList.remove('typing');
+  kbOpen=false;
+  chatBox.style.bottom='';composer.style.bottom='';   /* 收键盘时清除抬升，恢复满高 */
+});
 $('camBtn').onclick=()=>$('fileCamera').click();
 $('actCamera').onclick=()=>$('fileCamera').click();
 $('actAlbum').onclick=()=>$('fileAlbum').click();
@@ -1514,13 +1524,16 @@ function syncChatPad(){
   document.documentElement.style.setProperty('--pad-b',(composer.offsetHeight+14)+'px');
 }
 const vv=window.visualViewport;
+let kbOverlap=0;   /* 记住上一帧键盘遮挡高度，用于检测键盘「弹出」瞬间 */
 function liftForKB(){
   syncChatPad();
   const overlap=vv?Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop)):0;
   const lifted=overlap>0?overlap+'px':'';
   chatBox.style.bottom=lifted;
   composer.style.bottom=lifted;
-  if(overlap>0&&!stickLock)chatBox.scrollTop=chatBox.scrollHeight;   /* 顶起时仍在跟随则跳到最新内容 */
+  /* 键盘弹出瞬间（0→正）：不管是否处于锁定跟随，都把最新内容滚到键盘上方——正在打字的人最关心最后一条 */
+  if(overlap>0&&kbOverlap===0)chatBox.scrollTop=chatBox.scrollHeight;
+  kbOverlap=overlap;
 }
 if(vv){
   vv.addEventListener('resize',liftForKB);
