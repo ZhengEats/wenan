@@ -35,6 +35,12 @@ your message ──▶ safety scan (red-flag regex) ──▶ prompt = persona +
 
 Data flows one way: the extraction layer only produces structured results; the main assistant is the sole writer of the record. Current-turn facts come from the extraction result; history comes from the record files.
 
+## 🖼️ Screenshots
+
+| Chat | Health Record | Trends |
+| --- | --- | --- |
+| ![Chat](docs/screenshots/chat.png) | ![Record](docs/screenshots/profile.png) | ![Trends](docs/screenshots/trend.png) |
+
 ## 🧰 Tech Stack
 
 | Layer | Choice |

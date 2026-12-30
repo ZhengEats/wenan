@@ -19,4 +19,5 @@ apk/
 tool-results/
 nul
 *.png
+!docs/screenshots/*.png
 docs/prototype/

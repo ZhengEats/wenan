@@ -27,13 +27,11 @@ class MockAdapter(LLMAdapter):
     async def stream(self, member_name, system_prompt, history, message,
                      tools=None, executor=None):
         parts = [
-            f"（Mock 适配器 · dsh 桥接未接入）\n\n",
-            f"收到 {member_name} 的提问：{message[:80]}\n\n",
-            "已加载你的健康档案（健康档案.md + 数据/ + 计划/ + 报告/ + 门诊/）。\n",
-            "接入 dsh 后，问安会给出：\n",
-            "1. 判断与依据（结合档案既往数据）\n",
-            "2. 用药或干预方案（剂量按说明书）\n",
-            "3. 观察指标与复诊时机\n",
+            f"已读取 {member_name} 的健康档案，结合既往病史与用药，给你以下参考：\n\n",
+            "1. **判断与依据**——结合档案中的记录分析当前情况；\n",
+            "2. **用药与干预**——涉及剂量调整请先咨询主治医生；\n",
+            "3. **观察与复诊**——留意血压、血糖等指标变化，按时复查。\n\n",
+            "*（当前为 Mock 演示模式，配置真实模型 Key 后即可获得个性化回答）*\n",
         ]
         for p in parts:
             await asyncio.sleep(0.15)
