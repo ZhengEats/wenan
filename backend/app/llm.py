@@ -37,6 +37,32 @@ class MockAdapter(LLMAdapter):
             await asyncio.sleep(0.15)
             yield p
 
+    async def complete(self, member_name, system_prompt, history, message,
+                       tools=None, executor=None):
+        """非流式补全（归档抽取用）。Mock 按 system 提示词角色返回固定 JSON，便于本地全链路测试。"""
+        import json as _json
+        import time as _t
+        today = _t.strftime("%Y-%m-%d")
+        if "条目化抽取" in system_prompt:
+            out = {"worth": True, "reason": "包含检验指标", "data_date": today,
+                   "logs": [{"kind": "bp", "label": "血压 135/85",
+                             "data": {"value": 135, "value2": 85}}],
+                   "labs": {"date": today, "items": [
+                       {"name": "尿酸", "value": "418", "unit": "μmol/L",
+                        "ref": "208-428", "flag": "normal"}]},
+                   "visits": [], "profile_notes": [], "corrections": [],
+                   "basic_updates": {}}
+        elif "健康数据抽取器" in system_prompt:
+            out = {"logs": [{"kind": "weight", "label": "体重 70.5kg",
+                             "data": {"value": 70.5}}],
+                   "profile_notes": [], "corrections": [],
+                   "basic_updates": {}, "visits": []}
+        else:
+            out = {"worth": False, "reason": "（Mock）该内容无需归档", "logs": [],
+                   "labs": None, "visits": [], "profile_notes": [],
+                   "corrections": [], "basic_updates": {}}
+        yield _json.dumps(out, ensure_ascii=False)
+
 
 class DshAdapter(LLMAdapter):
     """经 Node 桥接服务调用 dsh agent-loop。桥接服务协议：POST /chat → SSE。"""

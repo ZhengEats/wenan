@@ -77,6 +77,16 @@ def init_db(admin_password: str = ""):
             data TEXT NOT NULL,            -- JSON
             ts REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS archives (   -- 归档批次：一次解析/一轮口述 = 一个批次，整批可撤销
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            member_id INTEGER NOT NULL,
+            batch TEXT NOT NULL,           -- uuid 批次号，各库条目 data.batch 指向它
+            source TEXT NOT NULL DEFAULT '',   -- 来源描述（文件名 / 对话）
+            summary TEXT NOT NULL DEFAULT '',  -- 给用户看的归档摘要（卡片正文）
+            items TEXT NOT NULL DEFAULT '[]',  -- JSON：写入位置清单，撤销时级联清理
+            revoked INTEGER NOT NULL DEFAULT 0,
+            ts REAL NOT NULL
+        );
         """
     )
     # 迁移：老库 members 表补 user_id 列
@@ -168,12 +178,54 @@ def update_member_name(member_id: int, name: str) -> bool:
 
 
 def delete_member(member_id: int) -> None:
-    """连同该成员的全部数据一起删除：成员行 + 对话 + 记录"""
+    """连同该成员的全部数据一起删除：成员行 + 对话 + 记录 + 归档批次"""
     conn = get_db()
     conn.execute("DELETE FROM messages WHERE member_id=?", (member_id,))
     conn.execute("DELETE FROM logs WHERE member_id=?", (member_id,))
+    conn.execute("DELETE FROM archives WHERE member_id=?", (member_id,))
     conn.execute("DELETE FROM members WHERE id=?", (member_id,))
     conn.commit()
+
+
+# ---------- 归档批次（一次解析/一轮口述 = 一个批次，撤销级联清理） ----------
+def add_archive(member_id: int, batch: str, source: str, summary: str, items: list) -> None:
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO archives (member_id, batch, source, summary, items, ts) VALUES (?,?,?,?,?,?)",
+        (member_id, batch, source, summary,
+         json.dumps(items, ensure_ascii=False), time.time()))
+    conn.commit()
+
+
+def get_archive(member_id: int, batch: str) -> dict | None:
+    row = get_db().execute(
+        "SELECT * FROM archives WHERE member_id=? AND batch=?", (member_id, batch)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    d["items"] = json.loads(d.get("items") or "[]")
+    return d
+
+
+def set_archive_revoked(member_id: int, batch: str) -> bool:
+    conn = get_db()
+    cur = conn.execute(
+        "UPDATE archives SET revoked=1 WHERE member_id=? AND batch=? AND revoked=0",
+        (member_id, batch))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def list_archives(member_id: int, limit: int = 50) -> list[dict]:
+    rows = get_db().execute(
+        "SELECT id, batch, source, summary, items, revoked, ts FROM archives "
+        "WHERE member_id=? ORDER BY id DESC LIMIT ?", (member_id, limit)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["items"] = json.loads(d["items"])
+        out.append(d)
+    return out
 
 
 def add_message(member_id: int, role: str, content: str, red_flag: bool = False) -> int:
@@ -248,3 +300,21 @@ def update_log_data(log_id: int, data: dict) -> None:
         (json.dumps(data, ensure_ascii=False), log_id),
     )
     conn.commit()
+
+
+def delete_logs_by_batch(member_id: int, batch: str) -> int:
+    """撤销归档批次：删除该批次写入的全部 logs 条目（data.batch 指向批次号）"""
+    conn = get_db()
+    rows = get_db().execute("SELECT id, data FROM logs WHERE member_id=?", (member_id,)).fetchall()
+    ids = []
+    for r in rows:
+        try:
+            if json.loads(r["data"]).get("batch") == batch:
+                ids.append(r["id"])
+        except (ValueError, AttributeError):
+            continue
+    if ids:
+        conn.executemany("DELETE FROM logs WHERE member_id=? AND id=?",
+                         [(member_id, i) for i in ids])
+        conn.commit()
+    return len(ids)

@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>问安 · 数据分层架构</title>
+<title>问安 · 数据分层架构 v6</title>
 <style>
   :root{--bg:#F2F6F4;--card:#fff;--ink:#1A1A1C;--ink2:#6B7280;--green:#1F6F54;--greenbg:#E8F3EE;
-        --blue:#2B5CA8;--bluebg:#E8F0FA;--amber:#9A6B15;--amberbg:#FBF3E4;--line:#E5E7EB}
+        --blue:#2B5CA8;--bluebg:#E8F0FA;--amber:#9A6B15;--amberbg:#FBF3E4;--line:#E5E7EB;
+        --red:#A83A3A;--redbg:#F9EDED}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:24px 16px 60px}
   .wrap{max-width:820px;margin:0 auto}
@@ -36,51 +37,70 @@
   .footnote{margin-top:22px;background:#fff;border-radius:14px;padding:14px 18px;font-size:13.5px;border:1px solid var(--line)}
   .footnote h3{margin:0 0 8px;font-size:14px;color:var(--ink)}
   .footnote p{margin:4px 0;color:var(--ink2)}
+  /* 说明区块 */
+  .new{margin:18px 0 0;background:#fff;border-radius:16px;padding:14px 18px;border:2px solid}
+  .new h3{margin:0 0 6px;font-size:15px}
+  .new p{margin:6px 0;font-size:13.5px}
+  .new p.dim{color:var(--ink2)}
+  .n-flow{border-color:var(--blue)} .n-flow h3{color:var(--blue)}
+  .n-role{border-color:var(--red)} .n-role h3{color:var(--red)}
+  .n-batch{border-color:var(--amber)} .n-batch h3{color:var(--amber)}
+  .n-sum{border-color:var(--green)} .n-sum h3{color:var(--green)}
+  .tag{display:inline-block;font-size:11px;background:var(--bg);border-radius:6px;padding:0 8px;color:var(--ink2);margin-left:6px;vertical-align:2px}
+  .steps{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+  .step{background:var(--bluebg);border-radius:10px;padding:8px 12px;font-size:13px;flex:1;min-width:150px}
+  .step b{display:block;font-size:13.5px}
+  .step small{color:var(--ink2);font-size:12px;line-height:1.5;display:block}
+  code{background:var(--bg);border-radius:6px;padding:1px 6px;font-size:12.5px}
+  table.roles{width:100%;border-collapse:collapse;margin:10px 0 4px;font-size:13.5px}
+  table.roles th,table.roles td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  table.roles th{background:var(--bg);font-size:13px}
+  table.roles td b.r1{color:var(--green)} table.roles td b.r2{color:var(--blue)} table.roles td b.r3{color:var(--amber)}
 </style>
 </head>
 <body>
 <div class="wrap">
 
-<h1>问安 · 数据分层架构</h1>
-<div class="sub">用户设计 · 2026-12-28 · 数据只看种类，不看载体</div>
+<h1>问安 · 数据分层架构 <span style="font-size:14px;color:var(--ink2)">v6</span></h1>
+<div class="sub">用户设计 2026-12-28 · v6 修订 2026-12-30 · 数据只看种类，不看载体</div>
 
 <!-- ① 对话层 -->
 <div class="layer l1">
   <div class="lname">① 对话层</div>
   <div class="ldesc">既是输入层也是输出层——所有数据从这里进来，所有回答从这里出去</div>
   <div class="boxes">
-    <div class="box"><b>文字消息</b><small>"今天测了尿酸 500"<br>"儿子叫郑明远"</small></div>
+    <div class="box"><b>文字消息</b><small>"今天测了尿酸 500"<br>"儿子叫郑明远"<br><b>口述数据同样能归档</b>，和文件走同一个写入口</small></div>
     <div class="box"><b>图片</b><small>化验单照片、报告截图<br>相机 / 相册</small></div>
     <div class="box"><b>文件</b><small>PDF 报告、病历文档<br>≤20MB</small></div>
-    <div class="box"><b>↑ 输出</b><small>AI 回答 · 红旗提醒<br>归档确认提示</small></div>
+    <div class="box"><b>↑ 输出</b><small>AI 回答 · 红旗提醒<br>解析状态提示 · 归档卡片（整批可撤销）</small></div>
   </div>
 </div>
 
-<div class="down"><span class="v">↓</span><span class="lab">用户发来的原始数据，交给下一层处理</span></div>
+<div class="down"><span class="v">↓</span><span class="lab">文件类输入 → 同步交给处理层（先解析后回答）；文字类输入 → 直接进主智能体，需要归档时由主智能体调同一落库函数</span></div>
 
 <!-- ② 数据处理层 -->
 <div class="layer l2">
-  <div class="lname">② 数据处理层（子智能体）</div>
-  <div class="ldesc">纯加工车间：只处理数据，不落库。处理完把结构化结果<b>返回给主智能体</b>，由主智能体落库</div>
+  <div class="lname">② 数据处理层（子智能体） <span class="tag">AI 理解，不套固定函数</span></div>
+  <div class="ldesc">数据类型、内容全都不固定——<b>必须由 AI 来理解</b>。子智能体读原文，自行判断这是什么数据、哪些值得记、是否值得归档，条目化后<b>返回给主流程</b></div>
   <div class="boxes">
     <div class="box"><b>解析</b><small>PDF/文本本地提取文字<br>图片走视觉识别</small></div>
-    <div class="box"><b>整理</b><small>按固定格式重排<br>三行摘要＋指标表格</small></div>
-    <div class="box"><b>抽取</b><small>识别数据种类：尿酸？体重？<br>诊断？用药？只看种类不看载体</small></div>
-    <div class="box"><b>返回</b><small>结构化结果交回主智能体<br>落库由主智能体执行</small></div>
+    <div class="box"><b>AI 理解</b><small>不套固定 schema：化验单、病历、口述、截图…<br>AI 自行判断数据种类和值得记的内容<br><b>输入含本轮用户消息＋成员身份</b>（"帮我看看"vs"把这个记上"要分得清），只是不带历史对话</small></div>
+    <div class="box"><b>条目化输出</b><small>每条注明：数据种类＋值＋出处＋建议去向<br>整批附一个判断：<b>是否值得归档</b></small></div>
+    <div class="box"><b>返回</b><small>条目交回主流程<br>子智能体自己不碰库</small></div>
   </div>
 </div>
 
-<div class="down"><span class="v">↓</span><span class="lab">处理层返回结构化结果 → 主智能体校验后落库，按种类分流入各库</span></div>
+<div class="down"><span class="v">↓</span><span class="lab">主流程（确定性代码）校验条目 → 打上批次号 → 按种类分流入各库 → 把解析结果＋已归档清单交给主智能体回答</span></div>
 
 <!-- ③ 数据层 -->
 <div class="layer l3">
   <div class="lname">③ 数据层</div>
-  <div class="ldesc">不同的库，各管一类数据</div>
+  <div class="ldesc">不同的库，各管一类数据；每条数据带<b>来源（provenance）</b>和<b>批次号（batch_id）</b></div>
   <div class="boxes">
-    <div class="box"><b>档案库</b><small>长期有效的事实<br>基本信息 / 诊断 / 用药 / 过敏史 / 家族史 / 疫苗…</small></div>
+    <div class="box"><b>档案库</b><small>长期有效的事实<br>基本信息 / 诊断 / 用药 / 过敏史 / 家族史 / 疫苗…<br>含一节自动维护的「当前摘要」（见摘要常驻）</small></div>
     <div class="box"><b>趋势库</b><small>数值型数据，一条一个数<br>体重 / 血压 / 血糖 / 尿酸 / 血脂…<br>不管来源是化验单还是口述，都进这里画曲线</small></div>
     <div class="box"><b>事件库</b><small>发生过的事<br>就诊 / 复查计划 / 提醒 / 用药变化</small></div>
-    <div class="box"><b>文件库</b><small>原始凭证<br>上传的报告原图 + 解析后的文字<br>丢单子不丢数据</small></div>
+    <div class="box"><b>文件库</b><small>原始凭证<br>上传的报告原图 + 解析后的文字<br>丢单子不丢数据；provenance 指到这里<br><b>兜底</b>：误判"不归档"时凭证仍在这里，事后可补归档</small></div>
     <div class="box"><b>对话库</b><small>聊天记录本身<br>保留最近 40 条进上下文</small></div>
   </div>
 </div>
@@ -89,18 +109,69 @@
 <div class="upflow">
   <b>↑ 对话层 ⇄ 数据层（直达，不经过处理层）</b><br>
   <span style="font-size:13.5px;color:var(--ink2)">
-  每轮对话时，对话层<b>直接从数据层现取</b>：人格 + 当前时间 + 档案全文 + 文件目录（只有清单）+ 最近 40 条对话，组装成上下文发给模型。
-  文件正文不自动带，模型觉得需要时用工具读全文；要查公开医学知识就联网搜索。<br>
-  处理层是<b>单向流水线</b>：只负责把对话层收到的数据加工后落库，不参与回读。
+  每轮对话时，对话层<b>直接从数据层现取</b>：人格 + 当前时间 + 档案（<b>小档案全文全量，大档案只带「当前摘要」节</b>）+ 文件目录（只有清单）+ 最近 40 条对话，组装成上下文发给模型。
+  档案全文不自动带，模型觉得需要时用工具读全文；要查公开医学知识就联网搜索。<br>
+  处理层是<b>单向流水线</b>：只负责把对话层收到的数据加工后交回主流程，不参与回读。
   </span>
+</div>
+
+<!-- 说明：职责分工 -->
+<div class="new n-role">
+  <h3>职责分工 · AI 理解，代码落库</h3>
+  <p class="dim">「落库由谁执行」必须一刀切：LLM 不碰写库入口——忘了落、幻觉落、重复落都是它干得出来的；代码不懂医学——数据种类只能 AI 判断。所以理解归 AI，写入归代码：</p>
+  <table class="roles">
+    <tr><th style="width:22%">角色</th><th>职责</th><th style="width:34%">不做什么</th></tr>
+    <tr><td><b class="r1">主智能体（AI）</b></td><td>回答问题；文字消息里发现值得记的口述数据时，<b>产出条目</b>（结构化输出）交主流程校验写入——文字和文件的条目汇入<b>同一个落库函数</b></td><td>不产出条目之外的写库动作，不触碰落库函数；不解析文件</td></tr>
+    <tr><td></td><td colspan="2" style="color:var(--ink2);font-size:12.5px">前提：主智能体需要<b>工具调用＋结构化输出</b>能力（读档案全文、联网搜索、口述归档出条目都靠它）——当前纯流式文本适配器不够，实施第一步就是给主智能体加工具框架；口述条目与流式回答的共存协议（如「先结构化归档段、后正文」）实施前定死</td></tr>
+    <tr><td><b class="r2">子智能体（AI）</b></td><td>理解文件内容，条目化输出（种类＋值＋出处＋建议去向），判断整批是否值得归档</td><td>不碰库、无对话、无记忆</td></tr>
+    <tr><td><b class="r3">主流程（代码）</b></td><td>校验条目、打批次号、按种类分流写库——<b>写库入口只有一个代码函数</b>，文字和文件共用</td><td>不做医学判断</td></tr>
+  </table>
+  <p class="dim">判断「不值得归档」（如网上找的科普图、纯咨询）时：只回答、只存文件库，不发归档卡——档案库不当垃圾场。</p>
+</div>
+
+<!-- 说明：同步流水线 -->
+<div class="new n-flow">
+  <h3>同步流水线 · 先解析，后回答</h3>
+  <p class="dim">用户传报告往往就是想问这份报告的问题——回答必须基于<b>本次解析结果</b>，所以解析在对话链路内同步完成，不做异步拆分。</p>
+  <div class="steps">
+    <div class="step"><b>1. 收到</b><small>文件存文件库（凭证先落位），SSE 发「正在解析报告…」状态提示</small></div>
+    <div class="step"><b>2. 解析</b><small>子智能体处理：提取文字 → AI 理解 → 条目化结果返回主流程</small></div>
+    <div class="step"><b>3. 落库</b><small>主流程校验条目、打批次号、按种类分流写库；解析失败则发兜底话术，不静默</small></div>
+    <div class="step"><b>4. 回答</b><small>主智能体带着<b>手里这份解析结果＋已归档清单</b>回答用户问题；历史数据才查库</small></div>
+  </div>
+  <p class="dim">纯文字消息没有解析环节：主智能体直接回答，需要归档口述数据时走第 3 步的同一个落库函数。</p>
+</div>
+
+<!-- 说明：批次与撤销 -->
+<div class="new n-batch">
+  <h3>归档批次 · 一次归档一个批次，撤就撤整批</h3>
+  <p>一次解析往往同时写趋势库（几个数值）＋档案（异常项）＋事件库（复查建议）。所以落库时<b>打上批次号 batch_id</b>，所有库里的条目都带它。</p>
+  <p>归档卡片对应整个批次：记了什么、进了哪些库、来源是哪份文件，一眼看懂。卡片<b>一键撤销 = 级联撤整批</b>，撤后重算「当前摘要」。记错了撤掉重说就行，不设人工确认关卡。</p>
+  <p class="dim">实施注意：同一指标短时间重复入库（同一报告传两次）按 provenance 去重；每条数据带 provenance（指向文件库某文件或对话库某句话），更正可溯源。</p>
+</div>
+
+<!-- 说明：摘要常驻 -->
+<div class="new n-sum">
+  <h3>档案注入自适应：小档案全量，大档案摘要 <span style="font-size:12px;color:var(--ink2)">—— 前期让模型看到完整的人，长大后省 token 保精度</span></h3>
+  <p><b>前期（档案小）</b>：档案全文全量注入上下文，让模型全面看到用户的情况——这时候便宜又准，不必省。</p>
+  <p><b>后期（档案超过阈值，如 ~1500 字）</b>：切到摘要常驻、全文按需——档案越来越长，全量注入又贵又稀释注意力。</p>
+  <p>主流程每轮按档案实际长度自动选策略，阈值一跨越自动切换，无需人工干预。摘要机制（当前摘要节＋重算）从第一天生成，切换时无缝可用。</p>
+  <p class="dim">摘要由<b>主流程触发重算</b>（落库/撤批那一刻可能没有对话进行，主智能体不在场）：能结构化的字段（红旗、复查日期、在管病种）用<b>代码模板拼装</b>；需要医学概括的语句由主流程发起<b>一次独立的轻量 LLM 调用</b>生成——它是一次性任务，同子智能体一样不碰库、不参与对话。</p>
+  <p class="dim">后期每轮常驻注入：人格 + 当前摘要 + 文件目录 + 最近 40 条对话。诊断史、家族史等全文仍是工具按需读。</p>
 </div>
 
 <div class="footnote">
   <h3>设计原则</h3>
-  <p>· <b>数据只看种类，不看载体</b>：尿酸 418 无论是化验单抽出来的还是你手打的，都是同一条趋势数据，都能画曲线。</p>
+  <p>· <b>数据只看种类，不看载体</b>：尿酸 418 无论是化验单抽出来的还是你手打的，都是同一条趋势数据，都能画曲线；文字和文件走同一个写入口。</p>
   <p>· <b>文件只是凭证</b>：化验单解析出的数值进趋势库、异常项进档案，原文件存文件库备查——报告单丢了，数据还在。</p>
-  <p>· <b>处理层只加工、不落库</b>：子智能体把结构化结果返回主智能体，主智能体校验后统一落库——写库入口只有一个，好把关。</p>
-  <p>· <b>本轮结果用手里回传的数据，历史数据才查库</b>：主智能体已经拿着处理结果，本轮不再重复读库。</p>
+  <p>· <b>数据必须 AI 理解</b>：数据类型、内容全都不固定，不套固定函数和固定 schema，数据种类只能 AI 判断。</p>
+  <p>· <b>AI 理解，代码落库</b>：子智能体/主智能体只产出条目，主流程校验后统一写库——写库入口只有一个代码函数，智能体不触碰落库函数。</p>
+  <p>· <b>主智能体要有手</b>：读档案全文、联网搜索、口述归档出条目，都要求工具调用＋结构化输出能力——这是实施第一步。</p>
+  <p>· <b>误判有兜底</b>：子智能体误判"不值得归档"也不丢数据——文件第一步已存文件库（原图＋解析文字），事后可补归档；撤批只撤各库条目，对话记录不删。</p>
+  <p>· <b>本轮结果用手里回传的数据，历史数据才查库</b>：解析同步完成，回答基于本次解析结果；主智能体已拿着处理结果，本轮不再重复读库。</p>
+  <p>· <b>一次归档一个批次</b>：条目带批次号，归档卡对应整批，撤就级联撤干净；不设人工确认关卡，记错撤掉重说。</p>
+  <p>· <b>不是所有上传都值得归档</b>：子智能体判断归档价值，纯咨询只回答不发归档卡，档案库不当垃圾场。</p>
+  <p>· <b>档案注入自适应</b>：小档案全量注入让模型看到完整的人；超阈值后切摘要常驻、全文按需——上下文只放当下要用的，历史细节工具现查。</p>
 </div>
 
 </div>

@@ -46,6 +46,7 @@ def member_dir(member_id: int, name: str, relation: str = "本人") -> Path:
         )
         (d / "健康档案.md").write_text(
             f"# {name} 健康档案\n\n> 问安会随对话帮你维护这份档案：固定栏目，会话总结只往栏目里更新数据。\n\n"
+            f"## 当前摘要\n\n（暂无）\n\n"
             f"## 基本信息\n\n- 姓名：{name}\n- 关系：{relation}\n\n"
             + "".join(f"## {s}\n\n（暂无）\n\n" for s in PROFILE_SECTIONS).rstrip() + "\n",
             encoding="utf-8",
@@ -124,7 +125,16 @@ def migrate_profile_notes(member_id: int, name: str) -> None:
     if "- 出生年月：" in text:
         text = text.replace("- 出生年月：", "- 出生日期：")
         changed = True
-    # 补齐缺失的固定栏目（插在「## 检验记录」前；没有则加在末尾）
+    # 补齐缺失的固定栏目（插在「## 检验记录」前；没有则加在末尾）；「当前摘要」在最前
+    missing = [s for s in ("当前摘要",) if f"## {s}" not in text]
+    if missing:
+        block = "".join(f"## {s}\n\n（暂无）\n\n" for s in missing)
+        first_h2 = re.search(r"\n## ", text)
+        if first_h2:
+            text = text[:first_h2.start()] + "\n\n" + block + text[first_h2.end() - 1:]
+        else:
+            text = text.rstrip("\n") + "\n\n" + block
+        changed = True
     missing = [s for s in PROFILE_SECTIONS if f"## {s}" not in text]
     if missing:
         block = "".join(f"\n## {s}\n\n（暂无）\n" for s in missing)
@@ -488,3 +498,63 @@ def list_all_files(member_id: int, name: str, text_limit: int = 3000) -> list[di
     for f in out:
         f["text"] = read_parsed(member_id, name, f["name"], text_limit)
     return out
+
+
+# ---------- 当前摘要：结构化字段模板拼装，落库/撤批后由主流程刷新 ----------
+SUMMARY_SECTION = "当前摘要"
+
+
+def extract_section(profile_text: str, section: str) -> str:
+    """从档案全文里取某一节的正文（不含节标题）；没有该节返回空串"""
+    import re as _re
+    m = _re.search(rf"## {section}.*?(?=\n## |\Z)", profile_text, _re.S)
+    if not m:
+        return ""
+    body = m.group(0)
+    body = body.split("\n", 1)[-1] if "\n" in body else ""   # 去掉「## 节名」行
+    return body.strip()
+
+
+def refresh_summary(member_id: int, name: str) -> str:
+    """重算「## 当前摘要」：结构化字段用代码模板拼装（不做医学概括）。
+    落库/撤批后由主流程调用；返回刷新后的摘要文本。"""
+    import re as _re
+    f = member_dir(member_id, name) / "健康档案.md"
+    text = f.read_text(encoding="utf-8")
+
+    def _sec(sec: str, keep: int = 0) -> list[str]:
+        lines = [ln.strip() for ln in extract_section(text, sec).splitlines()
+                 if ln.strip().startswith("- ")]
+        return lines[-keep:] if keep else lines
+
+    out: list[str] = []
+    basic = extract_section(text, "基本信息（已登记）") or extract_section(text, "基本信息")
+    for label in ("性别", "出生日期", "过敏史", "慢性病与长期用药"):
+        m = _re.search(rf"- {label}：(.*)", basic)
+        if m and m.group(1).strip() not in ("未知", "无", ""):
+            out.append(f"- {label}：{m.group(1).strip()}")
+    dx = _sec("诊断")
+    if dx:
+        out.append("- 在管诊断：" + "；".join(l[2:] for l in dx[-3:]))
+    med = _sec("长期用药")
+    if med:
+        out.append("- 长期用药：" + "；".join(l[2:] for l in med[-3:]))
+    abn = _sec("过敏史")
+    if abn:
+        out.append("- 过敏：" + "；".join(l[2:] for l in abn[-2:]))
+    lab = _sec("检验记录", keep=1)
+    if lab:
+        out.append("- 最近检验：" + lab[0][2:])
+    fu = _sec("就诊记录", keep=1)
+    if fu:
+        out.append("- 最近就诊：" + fu[0][2:])
+    if not out:
+        out.append("（暂无长期事实；基本信息待登记）")
+    new_sec = f"## {SUMMARY_SECTION}\n\n" + "\n".join(out) + "\n"
+    m = _re.search(rf"## {SUMMARY_SECTION}.*?(?=\n## |\Z)", text, _re.S)
+    if m:
+        text = text.replace(m.group(0), new_sec, 1)
+    else:
+        text = new_sec + "\n" + text
+    f.write_text(text, encoding="utf-8")
+    return "\n".join(out)

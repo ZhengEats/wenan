@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="问安">
-<meta name="build" content="v20261230-6">
+<meta name="build" content="v20261230-7">
 <meta name="theme-color" content="#2C7A6E">
 <style>
   :root{
@@ -257,6 +257,15 @@
   .redflag b{color:var(--danger)}
   .notice{margin:0 0 18px;background:var(--warn-bg);border-left:3px solid var(--warn);
           border-radius:12px;padding:11px 14px;font-size:14px;color:var(--warn)}
+  /* 归档卡片：AI 记了什么、进了哪个库、来源，一键整批撤销 */
+  .archcard{margin:0 0 18px;background:var(--primary-light);border-left:3px solid var(--primary);
+            border-radius:12px;padding:11px 14px;font-size:13.5px;line-height:1.7;color:var(--ink)}
+  .archcard .at{font-weight:600;color:var(--primary-dark);margin-bottom:4px;display:flex;align-items:center;gap:6px}
+  .archcard .asrc{color:var(--ink-2);font-size:12px;margin-top:4px}
+  .archcard .arev{float:right;border:none;background:transparent;color:var(--ink-2);
+                  font-size:12.5px;padding:2px 6px;cursor:pointer;text-decoration:underline}
+  .archcard.revoked{opacity:.62;background:var(--bg);border-left-color:var(--ink-2)}
+  .archcard.revoked .arev{display:none}
     /* 检查更新结果提示 */
   #updToast{position:fixed;left:50%;bottom:120px;transform:translateX(-50%) translateY(8px);background:rgba(0,0,0,.78);
     color:#fff;font-size:13px;padding:9px 18px;border-radius:20px;opacity:0;pointer-events:none;
@@ -1431,6 +1440,27 @@ function addCard(cls,text){
   const div=document.createElement('div');div.className=cls;div.textContent=text;
   $('msgs').appendChild(div);return div;
 }
+/* 归档卡片：问安这轮记了什么（整批可撤销）。撤了会级联清掉各库里的条目并重算摘要 */
+function addArchiveCard(d){
+  const div=document.createElement('div');div.className='archcard';
+  div.dataset.batch=d.batch||'';
+  const src=d.source==='对话'?'来自对话口述':(d.source?('来自文件 '+d.source):'');
+  div.innerHTML=`<span class="arev">撤销</span><div class="at">📇 已归档</div>`
+    +`<div>${esc(d.summary||'')}</div>`+(src?`<div class="asrc">来源：${esc(src)} · 详见 趋势分析 / 档案信息</div>`:'');
+  div.querySelector('.arev').onclick=async ev=>{
+    ev.stopPropagation();
+    const btn=ev.target;btn.textContent='撤销中…';btn.disabled=true;
+    try{
+      const r=await fetch(`/api/members/${cur.id}/archives/${encodeURIComponent(div.dataset.batch)}/revoke`,{method:'POST'});
+      if(r.status===401){showLogin();return}
+      if(r.ok){div.classList.add('revoked');
+        div.querySelector('.at').textContent='↩ 已撤销（本批记录已全部移除）';}
+      else{const e2=await r.json().catch(()=>({}));btn.textContent=e2.detail||"撤销失败"}
+    }catch(e){btn.textContent="撤销失败，点重试";btn.disabled=false}
+  };
+  $('msgs').appendChild(div);
+  return div;
+}
 /* ── 日期分隔线：今天 / 昨天 / M月D日（跨年带年份）── */
 let lastDay=null;
 function dayKey(ts){const d=new Date(ts*1000);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()}
@@ -1579,6 +1609,7 @@ async function streamReply(bub,msg,ubub){
         }
         else if(ev==='red_flag')addCard('redflag',d.text);
         else if(ev==='notice')addCard('notice',d.text);
+        else if(ev==='archive'){addArchiveCard(d);stickScroll();}   /* 归档卡片也参与跟随 */
         else if(ev==='error')out+=(out?'\n':'')+'⚠ '+d.text;
         else if(ev==='done'&&d.ids){   /* 记下数据库消息 id，供长按删除 */
           bub._row.dataset.mid=d.ids[1];

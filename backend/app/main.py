@@ -14,11 +14,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import db, safety
+from . import archive as arch
 from .config import FRONTEND_DIR, LLM_ADAPTER, SECRET, SUWEN_PASSWORD
 from .llm import get_adapter
+from .workspace import extract_section, SUMMARY_SECTION
 from .workspace import member_dir, read_profile, save_basic_info, append_profile_note, \
     correct_profile_note, add_visit_record, update_basic_field, rename_member, \
-    migrate_profile_notes, BASIC_UPDATABLE
+    migrate_profile_notes, BASIC_UPDATABLE, refresh_summary
 
 app = FastAPI(title="问安")
 adapter = get_adapter(LLM_ADAPTER)
@@ -332,6 +334,28 @@ def delete_msgs(member_id: int, body: DelMsgsBody, request: Request):
     if not m:
         raise HTTPException(404, "成员不存在")
     return {"ok": True, "deleted": db.delete_messages(member_id, body.ids)}
+
+
+# ---------- 归档批次（归档卡片撤销） ----------
+@app.get("/api/members/{member_id}/archives")
+def get_archives(member_id: int, request: Request):
+    u = require_login(request)
+    if not db.get_member(member_id, u["id"]):
+        raise HTTPException(404, "成员不存在")
+    return db.list_archives(member_id)
+
+
+@app.post("/api/members/{member_id}/archives/{batch}/revoke")
+def revoke_archive(member_id: int, batch: str, request: Request):
+    """整批撤销：删 logs、删档案行、标记撤销、重算当前摘要"""
+    u = require_login(request)
+    m = db.get_member(member_id, u["id"])
+    if not m:
+        raise HTTPException(404, "成员不存在")
+    ok, msg = arch.revoke_batch(member_id, m["name"], batch)
+    if not ok:
+        raise HTTPException(400, msg)
+    return {"ok": True}
 
 
 # ---------- 对话（SSE） ----------
@@ -911,7 +935,7 @@ profile_notes 每轮最多 5 条，挑最重要的。
 
 
 async def extract_records(user_msg: str, answer: str) -> dict | None:
-    """用 LLM 从这轮对话抽取结构化记录；失败静默返回 None（不影响对话）"""
+    """主智能体从这轮对话口述里出归档条目（只出条目，落库走 arch.commit_batch）"""
     if not hasattr(adapter, "complete"):
         return None
     now = datetime.now()
@@ -928,83 +952,6 @@ async def extract_records(user_msg: str, answer: str) -> dict | None:
         return None
     out = json.loads(text[i:j + 1])
     return out if isinstance(out, dict) else None
-
-
-REC_LABEL = {"weight": "体重", "bp": "血压", "sugar": "血糖", "med": "用药",
-             "followup": "复查", "remind": "提醒"}
-
-
-async def apply_records(member_id: int, member_name: str, rec: dict) -> list[str]:
-    """把抽取结果写入 logs 和档案，返回给用户的确认摘要"""
-    applied = []
-    for item in rec.get("logs") or []:
-        if not isinstance(item, dict):
-            continue
-        kind, data = item.get("kind"), item.get("data")
-        if kind in REC_LABEL and isinstance(data, dict) and data:
-            if kind == "remind":
-                data = _remind_with_schedule(data)  # 对话里说的提醒也带上日期与到点通知
-            db.add_log(member_id, kind, data)
-            applied.append(str(item.get("label") or REC_LABEL[kind]))
-            # 最新体重/身高测量同步回写档案基本信息（主档始终保持最新值）
-            if kind == "weight" and isinstance(data.get("value"), (int, float)):
-                try:
-                    if update_basic_field(member_id, member_name, "weight",
-                                          f"{data['value']:g} kg"):
-                        applied.append(f"档案体重更新为 {data['value']:g} kg")
-                except Exception as e:
-                    print("体重回写档案失败:", e)
-    notes = rec.get("profile_notes") or []
-    for n in notes[:5]:   # 每轮最多记 5 条，防信息过密
-        if isinstance(n, str) and n.strip():          # 旧格式兼容
-            if append_profile_note(member_id, member_name, n.strip(), "其他"):
-                applied.append(f"档案要点（其他）：{n.strip()}")
-        elif isinstance(n, dict) and (n.get("text") or "").strip():
-            cat = n.get("cat") or "其他"
-            if append_profile_note(member_id, member_name, n["text"], cat, n.get("date")):
-                applied.append(f"档案要点（{cat}）：{n['text'].strip()[:40]}")
-    for c in (rec.get("corrections") or [])[:5]:
-        if isinstance(c, dict) and c.get("old") and c.get("text"):
-            try:
-                if correct_profile_note(member_id, member_name,
-                                        c["old"], c.get("cat") or "其他", c["text"]):
-                    applied.append(f"修正档案：{c['text'].strip()[:40]}")
-            except Exception as e:
-                print("档案修正失败:", e)
-    for v in (rec.get("visits") or [])[:5]:
-        if isinstance(v, dict) and v.get("diagnosis"):
-            try:
-                if add_visit_record(member_id, member_name, v.get("date") or "",
-                                    v.get("dept") or "", v["diagnosis"],
-                                    v.get("note") or ""):
-                    applied.append(f"就诊记录：{v['diagnosis'].strip()[:40]}")
-            except Exception as e:
-                print("就诊记录失败:", e)
-    return applied
-
-
-def apply_basic_updates(m: dict, updates: dict) -> list[str]:
-    """对话确认的基本信息变更：改名（仅占位名时）+ 逐字段更新档案基本信息行"""
-    if not isinstance(updates, dict) or not updates:
-        return []
-    applied = []
-    new_name = (updates.get("name") or "").strip()
-    if new_name and m["name"] == m["relation"] and m["relation"] != "本人":
-        try:
-            if rename_member(m["id"], m["name"], new_name):
-                db.update_member_name(m["id"], new_name)
-                applied.append(f"成员更名为「{new_name}」（成员列表与档案已同步）")
-        except Exception as e:
-            print("成员更名失败:", e)
-    for k, v in updates.items():
-        if k == "name":
-            continue
-        try:
-            if update_basic_field(m["id"], m["name"], k, str(v)):
-                applied.append(f"基本信息更新：{BASIC_UPDATABLE.get(k, k)}={v}")
-        except Exception as e:
-            print("基本信息更新失败:", e)
-    return applied
 
 
 def build_files_context(member_id: int, name: str) -> str:
@@ -1037,6 +984,10 @@ CHAT_TOOLS = [
         "parameters": {"type": "object", "properties": {
             "name": {"type": "string", "description": "文件名，与文件目录中列出的完全一致"}},
             "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "read_member_archive",
+        "description": "读取成员健康档案全文（诊断史、手术住院史、家族史、疫苗接种、检验与就诊记录等完整内容）。上下文里只给了当前摘要，需要更早的细节时调用。",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {
         "name": "web_search",
         "description": "联网搜索最新资料（医学指南、药品信息、疾病知识等）。当问题超出你的知识范围、涉及最新指南/剂量变动，或家人明确要求查证时调用。不要滥用：常识性医学问题直接回答。注意：搜索结果可能与关键词无关，此时请换一组更具体的关键词再试一次（最多重试 1 次）；若仍无效，直接基于自身知识回答，并注明「未能联网核实」。不要把无关结果当作答案来源。",
@@ -1173,6 +1124,8 @@ async def _chat_tool_exec(member_id: int, m_name: str, tool: str, args: dict) ->
         if not text:
             text = await _file_text(member_id, m_name, stored)
         return (text or "（该文件没有解析文字，可能还在解析中）")
+    if tool == "read_member_archive":
+        return read_profile(member_id, m_name)
     if tool == "web_search":
         return await _web_search(args.get("query", ""))
     return f"（未知工具：{tool}）"
@@ -1187,6 +1140,11 @@ async def chat(body: ChatBody, request: Request):
     msg = body.message.strip()
     if not msg:
         raise HTTPException(400, "空消息")
+
+    # 附件：消息尾部的〔已附文件：…〕（前端上传后追加）→ 本轮同步解析，先解析后回答
+    matt = re.search(r"〔已附文件：(.*?)〕", msg)
+    att = [a.strip() for a in matt.group(1).split("、") if a.strip()] if matt else []
+    user_text = re.sub(r"〔已附文件：.*?〕\n?", "", msg).strip() or "（见附件）"
 
     flag = safety.check(msg)
     user_msg_id = db.add_message(m["id"], "user", msg, red_flag=bool(flag))
@@ -1210,7 +1168,15 @@ async def chat(body: ChatBody, request: Request):
 - 列表用「- 」或「1. 」，一项一行，不要嵌套列表。
 - 数据对比（如不同方案、用药时间表、指标区间）适合用 Markdown 表格「| a | b |」呈现，前端支持渲染。
 - 开头先用一两句话直接给结论/核心建议，再展开细节。"""
-    profile = read_profile(m["id"], m["name"])
+    # 档案注入自适应：小档案全文全量（模型看到完整的人），大档案只带「当前摘要」节，
+    # 全文细节用 read_member_archive 工具按需读（工具已常驻 CHAT_TOOLS）
+    profile_full = read_profile(m["id"], m["name"])
+    if len(profile_full) > 1500:
+        profile = ("## 当前摘要\n" + (extract_section(profile_full, SUMMARY_SECTION) or "（暂无）")
+                   + "\n\n（以上是当前摘要；诊断史/手术住院史/家族史/检验明细等完整内容"
+                     "用 read_member_archive 工具按需读取）")
+    else:
+        profile = profile_full
     files_ctx = build_files_context(m["id"], m["name"])
     history = [
         {"role": h["role"], "content": h["content"]}
@@ -1232,6 +1198,42 @@ async def chat(body: ChatBody, request: Request):
         if safety.is_child_related(msg):
             yield sse("notice", {"text": "涉及婴幼儿，问安已切换为加倍谨慎模式（剂量按体重核算）。"})
 
+        # ── 同步解析流水线：附件 → 子智能体条目化 → commit_batch 落库 → 结果带进本轮回答 ──
+        parsed_ctx = ""
+        if att:
+            yield sse("notice", {"text": f"正在解析 {('、'.join(att))}…"})
+            parsed_parts = []
+            for orig in att:
+                try:
+                    stored = orig
+                    for f in list_all_files(m["id"], m["name"], text_limit=0):
+                        if orig in (f["orig"], f["name"]):
+                            stored = f["name"]
+                            break
+                    md = read_parsed(m["id"], m["name"], stored)
+                    if not md:
+                        md = await _file_text(m["id"], m["name"], stored)
+                    if not md:
+                        raise ValueError("提取不到文字（可能是扫描图片版或仍在解析）")
+                    rec = await arch.extract_items(m["name"], user_text, md)
+                    if rec.get("worth") is False:
+                        yield sse("notice", {"text": (rec.get("reason") or "该内容无需归档，问安只做了阅读。")})
+                    else:
+                        r = arch.commit_batch(m["id"], m["name"], rec,
+                                              source=orig, user_id=u["id"])
+                        if r["count"]:
+                            yield sse("archive", {"batch": r["batch"], "source": orig,
+                                                  "summary": r["summary"],
+                                                  "applied": r["applied"]})
+                    parsed_parts.append(f"### {orig}\n{md[:1200]}")
+                except Exception as e:
+                    print("同步解析失败:", e)
+                    yield sse("notice", {"text": f"「{orig}」解析失败：{e}。问安先基于现有信息回答，"
+                                                 f"可稍后在文件记录页重试解析。"})
+            if parsed_parts:
+                parsed_ctx = "\n\n[本次上传解析结果]\n" + "\n".join(parsed_parts) \
+                    + "\n（本轮回答必须以这份解析结果为主要依据）"
+
         full = []
         q: asyncio.Queue = asyncio.Queue()
 
@@ -1244,7 +1246,8 @@ async def chat(body: ChatBody, request: Request):
 
         async def run_stream():
             try:
-                prompt = f"[当前成员：{m['name']}（{m['relation']}）]\n[健康档案]\n{profile}\n\n[文件目录]\n{files_ctx}\n\n[用户提问]\n{msg}"
+                prompt = (f"[当前成员：{m['name']}（{m['relation']}）]\n[健康档案]\n{profile}"
+                          f"\n\n[文件目录]\n{files_ctx}{parsed_ctx}\n\n[用户提问]\n{user_text}")
                 async for delta in adapter.stream(m["name"], system_prompt, history, prompt,
                                                   tools=CHAT_TOOLS, executor=executor):
                     full.append(delta)
@@ -1270,18 +1273,17 @@ async def chat(body: ChatBody, request: Request):
         aid = db.add_message(m["id"], "assistant", answer, red_flag=bool(flag))
         try:
             migrate_profile_notes(m["id"], m["name"])   # 旧「对话记录要点」迁移进固定栏目（幂等）
-            rec = await extract_records(msg, answer)
-            applied = []
+            rec = await extract_records(user_text, answer)
             if rec:
-                applied += apply_basic_updates(m, rec.get("basic_updates") or {})
-                cur_name = db.get_member(m["id"], m["user_id"])["name"]   # 改名后用新名归档
-                applied += await apply_records(m["id"], cur_name, rec)
-            if applied:
-                kinds = [i.get("kind") for i in (rec or {}).get("logs") or [] if isinstance(i, dict)]
-                tail = "（详见 检查提醒 / 趋势分析 / 档案信息）" if "remind" in kinds \
-                    else "（详见 趋势分析 / 档案信息）"
-                yield sse("notice", {"text": "问安已自动记录：" + "；".join(applied[:4])
-                                     + (" 等" if len(applied) > 4 else "") + tail})
+                for it in rec.get("logs") or []:
+                    if isinstance(it, dict) and it.get("kind") == "remind" \
+                            and isinstance(it.get("data"), dict):
+                        it["data"] = _remind_with_schedule(it["data"])
+                cur_name = db.get_member(m["id"], u["id"])["name"]   # 改名后用新名归档
+                r = arch.commit_batch(m["id"], cur_name, rec, source="对话", user_id=u["id"])
+                if r["count"]:
+                    yield sse("archive", {"batch": r["batch"], "source": "对话",
+                                          "summary": r["summary"], "applied": r["applied"]})
         except Exception as e:
             print("自动记录失败（不影响对话）:", e)
         yield sse("done", {"ids": [user_msg_id, aid]})
@@ -1294,6 +1296,14 @@ async def chat(body: ChatBody, request: Request):
 @app.on_event("startup")
 def startup():
     db.init_db(SUWEN_PASSWORD)
+    # 存量成员：档案迁移 + 当前摘要首刷（模板拼装，幂等）
+    for u in db.list_users():
+        for mm in db.list_members(u["id"]):
+            try:
+                migrate_profile_notes(mm["id"], mm["name"])
+                refresh_summary(mm["id"], mm["name"])
+            except Exception as e:
+                print(f"startup 摘要刷新失败（{mm['name']}）:", e)
 
 
 # ---------- 前端静态托管 ----------
